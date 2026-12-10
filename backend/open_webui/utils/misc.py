@@ -290,7 +290,9 @@ def convert_output_to_messages(
     pending_reasoning_details = []
     pending_tool_image_urls = []
     function_call_ids = {
-        item.get('call_id') for item in output if item.get('type') == 'function_call' and item.get('call_id')
+        item.get('call_id')
+        for item in output
+        if isinstance(item, dict) and item.get('type') == 'function_call' and item.get('call_id')
     }
 
     def flush_pending():
@@ -336,16 +338,20 @@ def convert_output_to_messages(
         pending_tool_image_urls = []
 
     for item in output:
+        # Cancelled (stopped) generations can persist malformed items.
+        if not isinstance(item, dict):
+            continue
+
         item_type = item.get('type', '')
         if item_type != 'function_call_output':
             flush_tool_images()
 
         if item_type == 'message':
             # Extract text from output_text content parts
-            content_parts = item.get('content', [])
+            content_parts = item.get('content') or []
             text = ''
             for part in content_parts:
-                if part.get('type') == 'output_text':
+                if isinstance(part, dict) and part.get('type') == 'output_text':
                     text += part.get('text', '')
             if text:
                 pending_content.append(text)
@@ -372,10 +378,12 @@ def convert_output_to_messages(
             flush_pending()
 
             # Extract text and images from output content parts
-            output_parts = item.get('output', [])
+            output_parts = item.get('output') or []
             content = ''
             image_urls = []
             for part in output_parts:
+                if not isinstance(part, dict):
+                    continue
                 if part.get('type') == 'input_text':
                     output_text = part.get('text', '')
                     content += str(output_text) if not isinstance(output_text, str) else output_text
@@ -420,8 +428,10 @@ def convert_output_to_messages(
                 continue
 
             reasoning_text = ''
-            source_list = item.get('summary', []) or item.get('content', [])
+            source_list = item.get('summary') or item.get('content') or []
             for part in source_list:
+                if not isinstance(part, dict):
+                    continue
                 if part.get('type') == 'output_text':
                     reasoning_text += part.get('text', '')
                 elif 'text' in part:

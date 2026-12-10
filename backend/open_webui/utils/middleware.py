@@ -2321,8 +2321,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             for message in form_data['messages']:
                 image_files = [
                     f
-                    for f in message.get('files', [])
-                    if f.get('type') == 'image' or (f.get('content_type') or '').startswith('image/')
+                    for f in (message.get('files') or [])
+                    if isinstance(f, dict)
+                    and (f.get('type') == 'image' or (f.get('content_type') or '').startswith('image/'))
                 ]
                 if message.get('role') == 'user' and image_files:
                     text_content = message.get('content', '')
@@ -5499,7 +5500,7 @@ async def streaming_chat_response_handler(response, ctx):
 
                 # Mark all in-progress items as completed
                 for item in output:
-                    if item.get('status') == 'in_progress':
+                    if isinstance(item, dict) and item.get('status') == 'in_progress':
                         item['status'] = 'completed'
 
                 title = await Chats.get_chat_title_by_id(metadata['chat_id']) if save_to_chat else ''
@@ -5567,6 +5568,13 @@ async def streaming_chat_response_handler(response, ctx):
                 async def save_cancelled_state():
                     await event_emitter({'type': 'chat:tasks:cancel'})
                     if save_to_chat:
+                        # Mirror the normal completion path: mark in-progress
+                        # items as completed so later requests don't replay
+                        # half-written output items.
+                        for item in output:
+                            if isinstance(item, dict) and item.get('status') == 'in_progress':
+                                item['status'] = 'completed'
+
                         if not ENABLE_REALTIME_CHAT_SAVE:
                             await Chats.upsert_message_to_chat_by_id_and_message_id(
                                 metadata['chat_id'],
