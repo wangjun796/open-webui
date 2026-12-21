@@ -453,15 +453,29 @@ def _unescape_ldap_dn_value(value: str) -> str:
 
 
 def extract_group_cn_from_dn(group_dn: str) -> str | None:
-    """Return the first CN component of an LDAP group DN, or None.
+    """Return a group name from an LDAP group value.
+
+    Accepts three value shapes:
+      - a DN containing a CN component (``CN=OA-Users,OU=groups,...``) -> 'OA-Users'
+      - a DN without CN but with OU (``OU=软件开发部,DC=corp,...``)     -> '软件开发部'
+      - a plain string that is not a valid DN (``软件开发部``)           -> '软件开发部'
 
     Uses ``parse_dn`` so escaped separators inside a value (e.g. a group whose
     name contains a comma) are handled correctly instead of naively splitting
     on ``,``.
     """
-    for attr_type, attr_value, _ in parse_dn(group_dn):
-        if attr_type.upper() == 'CN':
-            return _unescape_ldap_dn_value(attr_value)
+    try:
+        components = list(parse_dn(group_dn))
+    except Exception:
+        # Not a DN at all: treat the raw value as the group name itself,
+        # so plain attributes like `department` can drive group sync.
+        value = str(group_dn).strip()
+        return value or None
+
+    for wanted in ('CN', 'OU'):
+        for attr_type, attr_value, _ in components:
+            if attr_type.upper() == wanted:
+                return _unescape_ldap_dn_value(attr_value)
     return None
 
 
