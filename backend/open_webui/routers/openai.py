@@ -297,12 +297,33 @@ async def normalize_openai_api_keys(api_base_urls: list[str], api_keys: list[str
     return api_keys
 
 
-async def get_openai_connection(idx: int) -> tuple[str, str, dict]:
+async def get_openai_connection(idx: int, user=None) -> tuple[str, str, dict]:
     _, api_base_urls, api_keys, api_configs = await get_openai_runtime_config()
     url = api_base_urls[idx]
     key = api_keys[idx]
+    if user is not None:
+        # BYOK: prefer the current user's own upstream key for this connection.
+        key = get_user_connection_key(user, idx) or key
     api_config = api_configs.get(str(idx), api_configs.get(url, {}))
     return url, key, api_config
+
+
+def get_user_connection_key(user, idx: int) -> str | None:
+    """Per-user upstream API key override (BYOK).
+
+    Keys live in the user's settings JSON, saved via the existing
+    POST /api/v1/users/user/settings/update endpoint:
+
+        {"connection_keys": {"0": "sk-for-connection-0", "*": "sk-default"}}
+
+    Lookup order: exact connection index, then '*' wildcard, then None
+    (fall back to the admin-configured connection key).
+    """
+    settings = getattr(user, 'settings', None) or {}
+    keys = settings.get('connection_keys')
+    if not isinstance(keys, dict):
+        return None
+    return keys.get(str(idx)) or keys.get('*') or None
 
 
 async def get_anthropic_token_count_target(request: Request, form_data: dict, user: UserModel):
@@ -329,7 +350,7 @@ async def get_anthropic_token_count_target(request: Request, form_data: dict, us
     if not model or 'urlIdx' not in model:
         raise HTTPException(status_code=404, detail=ERROR_MESSAGES.MODEL_NOT_FOUND())
 
-    url, key, api_config = await get_openai_connection(model['urlIdx'])
+    url, key, api_config = await get_openai_connection(model['urlIdx'], user=user)
     prefix_id = api_config.get('prefix_id')
     payload['model'] = strip_provider_model_prefix(payload['model'], prefix_id)
 
@@ -477,7 +498,7 @@ async def speech(request: Request, user=Depends(get_verified_user)):
         if file_path.is_file():
             return FileResponse(file_path)
 
-        url, key, api_config = await get_openai_connection(idx)
+        url, key, api_config = await get_openai_connection(idx, user=user)
 
         headers, cookies = await get_headers_and_cookies(request, url, key, api_config, user=user)
 
@@ -1246,7 +1267,7 @@ async def generate_chat_completion(
             detail=ERROR_MESSAGES.MODEL_NOT_FOUND(),
         )
 
-    url, key, api_config = await get_openai_connection(idx)
+    url, key, api_config = await get_openai_connection(idx, user=user)
 
     prefix_id = api_config.get('prefix_id', None)
     payload['model'] = strip_provider_model_prefix(payload['model'], prefix_id)
@@ -1460,7 +1481,7 @@ async def embeddings(request: Request, form_data: dict, user):
     if model_id in models:
         idx = models[model_id]['urlIdx']
 
-    url, key, api_config = await get_openai_connection(idx)
+    url, key, api_config = await get_openai_connection(idx, user=user)
 
     r = None
     streaming = False
@@ -1590,7 +1611,7 @@ async def responses(
         if model_id in models:
             idx = models[model_id]['urlIdx']
 
-    url, key, api_config = await get_openai_connection(idx)
+    url, key, api_config = await get_openai_connection(idx, user=user)
 
     r = None
     streaming = False
@@ -1705,7 +1726,7 @@ async def proxy(path: str, request: Request, user=Depends(get_verified_user)):
         if model_id in models:
             idx = models[model_id]['urlIdx']
 
-    url, key, api_config = await get_openai_connection(idx)
+    url, key, api_config = await get_openai_connection(idx, user=user)
     base_url = url
 
     r = None
